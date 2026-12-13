@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MNQ Order-Flow Paper Bot Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 24px; }
+    .container { max-width: 1100px; margin: 0 auto; }
+    h1, h2 { margin-top: 0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 16px; }
+    .label { font-size: 12px; color: #94a3b8; text-transform: uppercase; }
+    .value { font-size: 24px; font-weight: 700; margin-top: 6px; }
+    .pos { color: #34d399; }
+    .neg { color: #f87171; }
+    table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 10px; overflow: hidden; margin-bottom: 24px; }
+    th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #334155; font-size: 14px; }
+    th { background: #0b1220; color: #94a3b8; }
+    .config { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
+    input, button { padding: 8px 12px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; }
+    button { background: #2563eb; border: none; cursor: pointer; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>MNQ Order-Flow Paper Bot ($10,000 Wallet)</h1>
+    <div class="config">
+      <input id="sbUrl" placeholder="SUPABASE_URL (https://xxx.supabase.co)" size="36" />
+      <input id="sbAnon" placeholder="SUPABASE_ANON_KEY" size="42" />
+      <button onclick="loadDashboard()">Connect & Refresh</button>
+    </div>
+
+    <div class="grid">
+      <div class="card"><div class="label">Wallet Balance</div><div id="wallet" class="value">$10,000.00</div></div>
+      <div class="card"><div class="label">Win Rate</div><div id="winRate" class="value">0.00%</div></div>
+      <div class="card"><div class="label">Wins / Losses</div><div id="wl" class="value">0 / 0</div></div>
+      <div class="card"><div class="label">Daily P&L</div><div id="dailyPnl" class="value">$0.00</div></div>
+      <div class="card"><div class="label">Bot Status</div><div id="status" class="value">ACTIVE</div></div>
+    </div>
+
+    <h2>Paper Trades Ledger</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th><th>Side</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Status</th><th>+ Win Added</th><th>- Loss Sub</th><th>Wallet After</th>
+        </tr>
+      </thead>
+      <tbody id="tradesBody"></tbody>
+    </table>
+
+    <h2>Backtest Runs</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Run Name</th><th>Start</th><th>End</th><th>Trades</th><th>Win Rate</th><th>Profit Factor</th><th>Max DD ($)</th>
+        </tr>
+      </thead>
+      <tbody id="btBody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    async function loadDashboard() {
+      const url = document.getElementById('sbUrl').value.trim();
+      const key = document.getElementById('sbAnon').value.trim();
+      if (!url || !key) return alert('Enter your Supabase URL and Anon Key.');
+      const sb = window.supabase.createClient(url, key);
+
+      const { data: state } = await sb.from('bot_state').select('*').eq('id', 'mnq_v1_paper').single();
+      if (state) {
+        const wr = state.total_trades > 0 ? ((state.wins / state.total_trades) * 100).toFixed(2) : '0.00';
+        document.getElementById('wallet').textContent = `$${Number(state.wallet_balance).toFixed(2)}`;
+        document.getElementById('winRate').textContent = `${wr}%`;
+        document.getElementById('wl').textContent = `${state.wins} / ${state.losses}`;
+        document.getElementById('dailyPnl').textContent = `$${Number(state.daily_pnl).toFixed(2)}`;
+        document.getElementById('status').textContent = state.is_halted ? `HALTED (${state.halt_reason || ''})` : 'ACTIVE';
+      }
+
+      const { data: trades } = await sb.from('paper_trades').select('*').order('entry_time', { ascending: false }).limit(50);
+      document.getElementById('tradesBody').innerHTML = (trades || []).map(t => `
+        <tr>
+          <td>${new Date(t.entry_time).toLocaleString()}</td>
+          <td>${t.side}</td>
+          <td>${t.contracts}</td>
+          <td>${t.entry_price}</td>
+          <td>${t.exit_price ?? '-'}</td>
+          <td>${t.status}</td>
+          <td class="pos">+$${Number(t.win_added).toFixed(2)}</td>
+          <td class="neg">-$${Number(t.loss_subtracted).toFixed(2)}</td>
+          <td>$${Number(t.wallet_after).toFixed(2)}</td>
+        </tr>
+      `).join('');
+
+      const { data: runs } = await sb.from('backtest_runs').select('*').order('created_at', { ascending: false }).limit(20);
+      document.getElementById('btBody').innerHTML = (runs || []).map(r => `
+        <tr>
+          <td>${r.run_name}</td>
+          <td>$${Number(r.start_balance).toFixed(2)}</td>
+          <td>$${Number(r.ending_balance).toFixed(2)}</td>
+          <td>${r.total_trades}</td>
+          <td>${Number(r.win_rate_pct).toFixed(2)}%</td>
+          <td>${r.profit_factor ?? '-'}</td>
+          <td class="neg">-$${Number(r.max_drawdown_usd).toFixed(2)}</td>
+        </tr>
+      `).join('');
+    }
+  </script>
+</body>
+</html>
